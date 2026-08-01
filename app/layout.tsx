@@ -3,27 +3,27 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://pitari-number-game.pages.dev"),
-  title: "ピタリ！RUSH — 45秒の数当てアーケード",
+  title: "NEON LOCK — 1タップ反射神経ゲーム",
   description:
-    "ヒントを頼りに秘密の数字を見破れ。連続正解でスコア倍率が上がる、スマホ向け45秒アーケードゲーム。",
+    "回転する光がゲートに重なる瞬間を狙え。30秒で限界スコアに挑む、スマホ向け1タップ反射神経ゲーム。",
   openGraph: {
-    title: "ピタリ！RUSH",
-    description: "45秒でコードを見破れ。",
+    title: "NEON LOCK",
+    description: "光を、捕まえろ。30秒の1タップ反射神経ゲーム。",
     url: "/",
     type: "website",
     images: [
       {
         url: "/og.png",
-        width: 1730,
-        height: 909,
-        alt: "ピタリ！RUSH — 45秒でコードを見破れ。",
+        width: 1536,
+        height: 1024,
+        alt: "NEON LOCK — 光を、捕まえろ。",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "ピタリ！RUSH",
-    description: "45秒でコードを見破れ。",
+    title: "NEON LOCK",
+    description: "光を、捕まえろ。30秒の1タップ反射神経ゲーム。",
     images: ["/og.png"],
   },
 };

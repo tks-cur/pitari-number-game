@@ -1,382 +1,405 @@
 "use client";
 
-import {
-  CSSProperties,
-  FormEvent,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { CSSProperties, useEffect, useRef, useState } from "react";
 
 type Phase = "idle" | "playing" | "gameover";
-type Outcome = "correct" | "failed" | null;
+type Feedback = "perfect" | "hit" | "miss" | null;
 
-type Guess = {
-  value: number;
-  direction: "high" | "low";
-  heat: "灼熱" | "熱い" | "近い" | "遠い";
-};
+const GAME_TIME = 30;
+const MAX_TIME = 35;
+const STARTING_LIVES = 3;
 
-const MIN = 1;
-const MAX = 100;
-const GAME_SECONDS = 45;
-const MAX_GUESSES = 6;
-
-function makeTarget() {
-  return Math.floor(Math.random() * MAX) + MIN;
+function normalizeAngle(value: number) {
+  return ((value % 360) + 360) % 360;
 }
 
-function heatFor(distance: number): Guess["heat"] {
-  if (distance <= 5) return "灼熱";
-  if (distance <= 15) return "熱い";
-  if (distance <= 30) return "近い";
-  return "遠い";
+function angleDistance(a: number, b: number) {
+  const distance = Math.abs(normalizeAngle(a) - normalizeAngle(b));
+  return Math.min(distance, 360 - distance);
 }
 
-function formatScore(score: number) {
-  return score.toLocaleString("ja-JP");
+function nextGate(current: number) {
+  return normalizeAngle(current + 80 + Math.random() * 200);
+}
+
+function formatScore(value: number) {
+  return value.toLocaleString("ja-JP");
 }
 
 export default function Home() {
   const [phase, setPhase] = useState<Phase>("idle");
-  const [target, setTarget] = useState<number | null>(null);
-  const [input, setInput] = useState("");
-  const [guesses, setGuesses] = useState<Guess[]>([]);
-  const [lowerBound, setLowerBound] = useState(MIN);
-  const [upperBound, setUpperBound] = useState(MAX);
-  const [timeLeft, setTimeLeft] = useState(GAME_SECONDS);
+  const [angle, setAngle] = useState(180);
+  const [gateCenter, setGateCenter] = useState(18);
+  const [gateWidth, setGateWidth] = useState(70);
+  const [timeLeft, setTimeLeft] = useState(GAME_TIME);
   const [score, setScore] = useState(0);
   const [bestScore, setBestScore] = useState(0);
   const [combo, setCombo] = useState(0);
   const [maxCombo, setMaxCombo] = useState(0);
-  const [solved, setSolved] = useState(0);
-  const [message, setMessage] = useState("スタートを押して挑戦しよう");
-  const [outcome, setOutcome] = useState<Outcome>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const [lives, setLives] = useState(STARTING_LIVES);
+  const [hits, setHits] = useState(0);
+  const [perfects, setPerfects] = useState(0);
+  const [isNewBest, setIsNewBest] = useState(false);
+  const [feedback, setFeedback] = useState<Feedback>(null);
+  const [message, setMessage] = useState("光がゲートに重なったらタップ");
+
+  const phaseRef = useRef<Phase>("idle");
+  const angleRef = useRef(180);
+  const gateRef = useRef(18);
+  const widthRef = useRef(70);
+  const speedRef = useRef(105);
+  const directionRef = useRef(1);
+  const timeRef = useRef(GAME_TIME);
+  const scoreRef = useRef(0);
+  const bestRef = useRef(0);
+  const comboRef = useRef(0);
+  const livesRef = useRef(STARTING_LIVES);
+  const hitsRef = useRef(0);
+  const lockedRef = useRef(false);
+  const transitionTimerRef = useRef<number | null>(null);
+  const audioRef = useRef<AudioContext | null>(null);
+  const arenaRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    const saved = Number(window.localStorage.getItem("pitari-rush-best"));
-    if (Number.isFinite(saved)) setBestScore(saved);
+    const saved = Number(window.localStorage.getItem("neon-lock-best"));
+    if (Number.isFinite(saved)) {
+      bestRef.current = saved;
+      setBestScore(saved);
+    }
+
+    return () => {
+      if (transitionTimerRef.current !== null) {
+        window.clearTimeout(transitionTimerRef.current);
+      }
+      void audioRef.current?.close();
+    };
   }, []);
+
+  function playSound(kind: "start" | "perfect" | "hit" | "miss" | "end") {
+    const audio = audioRef.current ?? new AudioContext();
+    audioRef.current = audio;
+    if (audio.state === "suspended") void audio.resume();
+
+    const tones = {
+      start: [220, 440],
+      perfect: [520, 780, 1040],
+      hit: [360, 540],
+      miss: [130, 92],
+      end: [330, 220, 110],
+    }[kind];
+
+    tones.forEach((frequency, index) => {
+      const oscillator = audio.createOscillator();
+      const gain = audio.createGain();
+      const startAt = audio.currentTime + index * 0.055;
+      oscillator.type = kind === "miss" || kind === "end" ? "sawtooth" : "sine";
+      oscillator.frequency.setValueAtTime(frequency, startAt);
+      gain.gain.setValueAtTime(0.0001, startAt);
+      gain.gain.exponentialRampToValueAtTime(0.12, startAt + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.11);
+      oscillator.connect(gain);
+      gain.connect(audio.destination);
+      oscillator.start(startAt);
+      oscillator.stop(startAt + 0.12);
+    });
+  }
+
+  function finishGame(reason: "time" | "lives") {
+    phaseRef.current = "gameover";
+    lockedRef.current = true;
+    setPhase("gameover");
+    setFeedback(null);
+    setMessage(reason === "time" ? "タイムアップ" : "シグナル消失");
+    playSound("end");
+
+    if (scoreRef.current > bestRef.current) {
+      bestRef.current = scoreRef.current;
+      setBestScore(scoreRef.current);
+      setIsNewBest(true);
+      window.localStorage.setItem("neon-lock-best", String(scoreRef.current));
+    }
+
+    if (transitionTimerRef.current !== null) {
+      window.clearTimeout(transitionTimerRef.current);
+      transitionTimerRef.current = null;
+    }
+  }
 
   useEffect(() => {
     if (phase !== "playing") return;
 
-    const timer = window.setInterval(() => {
-      setTimeLeft((current) => Math.max(0, current - 1));
-    }, 1000);
+    let frame = 0;
+    let previous = performance.now();
 
-    return () => window.clearInterval(timer);
+    const tick = (now: number) => {
+      const delta = Math.min((now - previous) / 1000, 0.05);
+      previous = now;
+      angleRef.current = normalizeAngle(
+        angleRef.current + speedRef.current * directionRef.current * delta,
+      );
+      timeRef.current = Math.max(0, timeRef.current - delta);
+      setAngle(angleRef.current);
+      setTimeLeft(timeRef.current);
+
+      if (timeRef.current <= 0) {
+        finishGame("time");
+        return;
+      }
+
+      frame = window.requestAnimationFrame(tick);
+    };
+
+    frame = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(frame);
   }, [phase]);
 
-  useEffect(() => {
-    if (phase === "playing" && timeLeft === 0) {
-      setOutcome(null);
-      setPhase("gameover");
-      setMessage("タイムアップ！");
-    }
-  }, [phase, timeLeft]);
-
-  useEffect(() => {
-    if (phase !== "gameover" || score <= bestScore) return;
-    setBestScore(score);
-    window.localStorage.setItem("pitari-rush-best", String(score));
-  }, [bestScore, phase, score]);
-
-  useEffect(() => {
-    if (phase !== "playing" || outcome === null) return;
-
-    const nextRoundTimer = window.setTimeout(() => {
-      startRound();
-    }, outcome === "correct" ? 850 : 1150);
-
-    return () => window.clearTimeout(nextRoundTimer);
-  }, [outcome, phase]);
-
-  function startRound() {
-    setTarget(makeTarget());
-    setInput("");
-    setGuesses([]);
-    setLowerBound(MIN);
-    setUpperBound(MAX);
-    setMessage("秘密のコードを見破れ");
-    setOutcome(null);
-    window.setTimeout(() => inputRef.current?.focus(), 0);
-  }
-
   function startGame() {
+    if (transitionTimerRef.current !== null) {
+      window.clearTimeout(transitionTimerRef.current);
+    }
+
+    const startingAngle = 150 + Math.random() * 80;
+    const startingGate = Math.random() * 70 - 35;
+    phaseRef.current = "playing";
+    angleRef.current = startingAngle;
+    gateRef.current = normalizeAngle(startingGate);
+    widthRef.current = 70;
+    speedRef.current = 105;
+    directionRef.current = Math.random() > 0.5 ? 1 : -1;
+    timeRef.current = GAME_TIME;
+    scoreRef.current = 0;
+    comboRef.current = 0;
+    livesRef.current = STARTING_LIVES;
+    hitsRef.current = 0;
+    lockedRef.current = false;
+
     setPhase("playing");
-    setTimeLeft(GAME_SECONDS);
+    setAngle(startingAngle);
+    setGateCenter(gateRef.current);
+    setGateWidth(70);
+    setTimeLeft(GAME_TIME);
     setScore(0);
     setCombo(0);
     setMaxCombo(0);
-    setSolved(0);
-    startRound();
+    setLives(STARTING_LIVES);
+    setHits(0);
+    setPerfects(0);
+    setIsNewBest(false);
+    setFeedback(null);
+    setMessage("光をゲートで止めろ");
+    playSound("start");
+    window.setTimeout(() => arenaRef.current?.focus(), 0);
   }
 
-  function submitGuess(value: number) {
-    if (phase !== "playing" || target === null || outcome !== null) return;
+  function unlockWithNextGate(delay: number) {
+    transitionTimerRef.current = window.setTimeout(() => {
+      if (phaseRef.current !== "playing") return;
+      gateRef.current = nextGate(gateRef.current);
+      setGateCenter(gateRef.current);
+      setFeedback(null);
+      setMessage("次のゲートを狙え");
+      lockedRef.current = false;
+    }, delay);
+  }
 
-    if (!Number.isInteger(value) || value < lowerBound || value > upperBound) {
-      setMessage(`${lowerBound}〜${upperBound}の整数を入れてね`);
-      return;
-    }
+  function lockPulse() {
+    if (phaseRef.current !== "playing" || lockedRef.current) return;
+    lockedRef.current = true;
 
-    const attempt = guesses.length + 1;
-    setInput("");
+    const distance = angleDistance(angleRef.current, gateRef.current);
+    const perfectZone = Math.max(5, widthRef.current * 0.16);
+    const hitZone = widthRef.current / 2;
 
-    if (value === target) {
-      const multiplier = Math.min(combo + 1, 5);
-      const nextCombo = combo + 1;
-      const basePoints = 600 + (MAX_GUESSES - attempt) * 120;
-      const earned = basePoints * multiplier;
-      setScore((current) => current + earned);
+    if (distance <= hitZone) {
+      const isPerfect = distance <= perfectZone;
+      const nextCombo = comboRef.current + 1;
+      const multiplier = Math.min(1 + Math.floor(nextCombo / 4), 5);
+      const earned = (isPerfect ? 300 : 120) * multiplier;
+      const nextHits = hitsRef.current + 1;
+      const nextWidth = Math.max(28, 70 - nextHits * 2.4);
+
+      scoreRef.current += earned;
+      comboRef.current = nextCombo;
+      hitsRef.current = nextHits;
+      widthRef.current = nextWidth;
+      speedRef.current = Math.min(270, 105 + nextHits * 8.5);
+      timeRef.current = Math.min(MAX_TIME, timeRef.current + (isPerfect ? 1 : 0.55));
+
+      if (nextHits % 3 === 0 || Math.random() > 0.72) {
+        directionRef.current *= -1;
+      }
+
+      setScore(scoreRef.current);
       setCombo(nextCombo);
       setMaxCombo((current) => Math.max(current, nextCombo));
-      setSolved((current) => current + 1);
-      setTimeLeft((current) => Math.min(60, current + 3));
-      setMessage(`解除成功！ +${formatScore(earned)} / +3秒`);
-      setOutcome("correct");
+      setHits(nextHits);
+      setGateWidth(nextWidth);
+      setTimeLeft(timeRef.current);
+      setFeedback(isPerfect ? "perfect" : "hit");
+      setMessage(
+        isPerfect
+          ? `PERFECT +${formatScore(earned)}`
+          : `LOCK +${formatScore(earned)}`,
+      );
+      if (isPerfect) setPerfects((current) => current + 1);
+      playSound(isPerfect ? "perfect" : "hit");
+      unlockWithNextGate(isPerfect ? 300 : 250);
       return;
     }
 
-    const direction = value < target ? "low" : "high";
-    const heat = heatFor(Math.abs(value - target));
-    const nextGuess: Guess = { value, direction, heat };
-    setGuesses((current) => [...current, nextGuess]);
+    const nextLives = livesRef.current - 1;
+    livesRef.current = nextLives;
+    comboRef.current = 0;
+    timeRef.current = Math.max(0, timeRef.current - 1.5);
+    setLives(nextLives);
+    setCombo(0);
+    setTimeLeft(timeRef.current);
+    setFeedback("miss");
+    setMessage("MISS — ライフ -1");
+    playSound("miss");
 
-    if (direction === "low") {
-      setLowerBound(value + 1);
-    } else {
-      setUpperBound(value - 1);
-    }
-
-    if (attempt >= MAX_GUESSES) {
-      setCombo(0);
-      setTimeLeft((current) => Math.max(0, current - 4));
-      setMessage(`コードは ${target}。-4秒で次へ！`);
-      setOutcome("failed");
+    if (nextLives <= 0) {
+      window.setTimeout(() => finishGame("lives"), 280);
       return;
     }
 
-    setMessage(
-      `${heat}！ ${direction === "low" ? "もっと大きい" : "もっと小さい"}`,
-    );
-    inputRef.current?.focus();
+    unlockWithNextGate(360);
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    submitGuess(Number(input));
-  }
-
-  const quickGuesses = useMemo(() => {
-    const span = upperBound - lowerBound;
-    const values = [
-      lowerBound + Math.round(span * 0.25),
-      lowerBound + Math.round(span * 0.5),
-      lowerBound + Math.round(span * 0.75),
-    ];
-
-    return [...new Set(values)]
-      .filter((value) => !guesses.some((guess) => guess.value === value))
-      .slice(0, 3);
-  }, [guesses, lowerBound, upperBound]);
-
-  const timerPercent = (timeLeft / 60) * 100;
-  const rangeStyle = {
-    "--range-start": `${lowerBound - 1}%`,
-    "--range-end": `${100 - upperBound}%`,
+  const timePercent = Math.min(100, (timeLeft / GAME_TIME) * 100);
+  const speedLevel = Math.min(9, Math.floor((speedRef.current - 90) / 22) + 1);
+  const arenaStyle = {
+    "--needle-angle": `${angle}deg`,
+    "--gate-angle": `${gateCenter}deg`,
+    "--gate-size": `${Math.round(gateWidth * 1.32)}px`,
   } as CSSProperties;
 
-  return (
-    <main className={`rush-shell phase-${phase}`}>
-      <div className="ambient-grid" aria-hidden="true" />
-      <div className="signal signal-one" aria-hidden="true" />
-      <div className="signal signal-two" aria-hidden="true" />
+  const rank = score >= 10000 ? "S" : score >= 6500 ? "A" : score >= 3500 ? "B" : "C";
 
-      <section
-        className={`rush-card outcome-${outcome ?? "none"}`}
-        aria-labelledby="game-title"
-      >
-        <header className="rush-header">
-          <div className="brand-block">
-            <p className="eyebrow">NUMBER CRACKING ARCADE</p>
-            <h1 id="game-title">
-              ピタリ！<span>RUSH</span>
-            </h1>
+  return (
+    <main className={`game-shell phase-${phase} feedback-${feedback ?? "none"}`}>
+      <div className="noise" aria-hidden="true" />
+      <div className="flare flare-a" aria-hidden="true" />
+      <div className="flare flare-b" aria-hidden="true" />
+
+      <section className="game-card" aria-labelledby="game-title">
+        <header className="topbar">
+          <div className="brand">
+            <p>ONE TAP REFLEX ARCADE</p>
+            <h1 id="game-title">NEON<span>LOCK</span></h1>
           </div>
-          <div className="best-badge" aria-label={`ベストスコア${bestScore}`}>
+          <div className="best-chip">
             <span>BEST</span>
             <strong>{formatScore(bestScore)}</strong>
           </div>
         </header>
 
         {phase === "idle" && (
-          <div className="start-screen">
-            <div className="start-visual" aria-hidden="true">
-              <span className="code-ring ring-one">?</span>
-              <span className="code-ring ring-two">73</span>
-              <span className="code-ring ring-three">↑</span>
+          <div className="intro-screen">
+            <div className="demo-orbit" aria-hidden="true">
+              <div className="demo-gate" />
+              <div className="demo-hand"><i /></div>
+              <div className="core-mark">LOCK</div>
             </div>
-            <div className="mission-copy">
-              <p className="mission-label">YOUR MISSION</p>
-              <h2>45秒でコードを<br />見破り続けろ。</h2>
-              <p>
-                秘密の数字は1〜100。ヒントを頼りに6回以内で当てよう。
-                連続正解でスコア倍率が上がる。
+            <div className="intro-copy">
+              <p className="kicker">光を、捕まえろ。</p>
+              <h2>重なる瞬間を<br />タップするだけ。</h2>
+              <p className="description">
+                回転する光がネオンゲートに入った瞬間を狙え。
+                連続成功するほど、速く・狭く・高得点になる。
               </p>
             </div>
-            <div className="rule-row" aria-label="ゲームルール">
-              <div><strong>+3</strong><span>正解で秒追加</span></div>
-              <div><strong>×5</strong><span>最大コンボ</span></div>
-              <div><strong>-4</strong><span>失敗で秒減少</span></div>
+            <div className="rules" aria-label="ゲームルール">
+              <div><b>30</b><span>SECONDS</span></div>
+              <div><b>3</b><span>LIVES</span></div>
+              <div><b>×5</b><span>MAX BOOST</span></div>
             </div>
-            <button className="start-button" type="button" onClick={startGame}>
-              <span>RUSH START</span>
-              <small>タップして開始</small>
+            <button className="primary-button" type="button" onClick={startGame}>
+              <span>PLAY NOW</span>
+              <small>音が出ます</small>
             </button>
           </div>
         )}
 
         {phase === "playing" && (
           <div className="play-screen">
-            <div className="scoreboard">
-              <div className="score-item">
-                <span>SCORE</span>
-                <strong>{formatScore(score)}</strong>
+            <div className="hud">
+              <div><span>SCORE</span><strong>{formatScore(score)}</strong></div>
+              <div className={combo >= 4 ? "boosting" : ""}>
+                <span>COMBO</span><strong>{combo}</strong>
               </div>
-              <div className={`combo-item ${combo > 1 ? "is-hot" : ""}`}>
-                <span>COMBO</span>
-                <strong>×{Math.min(Math.max(combo, 1), 5)}</strong>
-              </div>
-              <div className="clear-item">
-                <span>CRACKED</span>
-                <strong>{solved}</strong>
-              </div>
+              <div><span>SPEED</span><strong>LV.{speedLevel}</strong></div>
             </div>
 
-            <div className={`timer-panel ${timeLeft <= 10 ? "is-danger" : ""}`}>
-              <div className="timer-copy">
-                <span>TIME</span>
-                <strong>{timeLeft.toString().padStart(2, "0")}</strong>
-              </div>
-              <div
-                className="timer-track"
-                role="progressbar"
-                aria-label="残り時間"
-                aria-valuemin={0}
-                aria-valuemax={60}
-                aria-valuenow={timeLeft}
-              >
-                <span style={{ width: `${timerPercent}%` }} />
-              </div>
+            <div className={`time-track ${timeLeft <= 7 ? "danger" : ""}`}>
+              <div style={{ width: `${timePercent}%` }} />
             </div>
 
-            <div className="code-panel">
-              <div className="code-topline">
-                <span>SECRET CODE</span>
-                <strong>{guesses.length} / {MAX_GUESSES} TRY</strong>
-              </div>
-              <div className="candidate-range">
-                <strong>{lowerBound}</strong>
-                <div className="range-bar" style={rangeStyle}>
-                  <span className="range-active" />
-                  <i className="range-scan" />
-                </div>
-                <strong>{upperBound}</strong>
-              </div>
-              <p className={`game-message message-${outcome ?? "normal"}`} aria-live="polite">
-                <span aria-hidden="true">
-                  {outcome === "correct" ? "✦" : outcome === "failed" ? "×" : "●"}
-                </span>
-                {message}
-              </p>
-            </div>
-
-            <form className="guess-form" onSubmit={handleSubmit}>
-              <label htmlFor="guess">コードを入力</label>
-              <div className="guess-row">
-                <input
-                  ref={inputRef}
-                  id="guess"
-                  name="guess"
-                  type="number"
-                  inputMode="numeric"
-                  min={lowerBound}
-                  max={upperBound}
-                  placeholder="?"
-                  value={input}
-                  onChange={(event) => setInput(event.target.value)}
-                  autoComplete="off"
-                  enterKeyHint="go"
-                  disabled={outcome !== null}
-                />
-                <button type="submit" disabled={outcome !== null}>
-                  HIT
-                  <span aria-hidden="true">↗</span>
-                </button>
-              </div>
-            </form>
-
-            <div className="quick-section">
-              <p>QUICK GUESS</p>
-              <div className="quick-buttons">
-                {quickGuesses.map((value) => (
-                  <button
-                    type="button"
-                    key={value}
-                    onClick={() => submitGuess(value)}
-                    disabled={outcome !== null}
-                  >
-                    {value}
-                  </button>
+            <div className="game-status">
+              <div className="lives" aria-label={`残りライフ${lives}`}>
+                {Array.from({ length: STARTING_LIVES }, (_, index) => (
+                  <i key={index} className={index < lives ? "alive" : "lost"} />
                 ))}
               </div>
+              <div className="clock"><b>{Math.ceil(timeLeft)}</b><span>SEC</span></div>
             </div>
 
-            <ol className="guess-log" aria-label="現在のラウンドの予想履歴">
-              {guesses.length === 0 ? (
-                <li className="log-empty">まだ入力なし — 真ん中から攻めよう</li>
-              ) : (
-                guesses.map((guess, index) => (
-                  <li key={`${guess.value}-${index}`} className={`heat-${guess.heat}`}>
-                    <span>{guess.value}</span>
-                    <small>{guess.heat}</small>
-                    <b aria-label={guess.direction === "low" ? "もっと大きい" : "もっと小さい"}>
-                      {guess.direction === "low" ? "↑" : "↓"}
-                    </b>
-                  </li>
-                ))
-              )}
-            </ol>
+            <button
+              ref={arenaRef}
+              className="lock-arena"
+              style={arenaStyle}
+              type="button"
+              onClick={lockPulse}
+              aria-label="光がゲートに重なったらタップ"
+            >
+              <span className="orbit orbit-outer" />
+              <span className="orbit orbit-inner" />
+              <span className="gate-arm"><i className="gate-bar" /></span>
+              <span className="needle"><i /></span>
+              <span className="center-core">
+                <b>{feedback === "perfect" ? "!!" : feedback === "hit" ? "OK" : "TAP"}</b>
+                <small>TO LOCK</small>
+              </span>
+              <span className="tick tick-a" />
+              <span className="tick tick-b" />
+              <span className="tick tick-c" />
+              <span className="tick tick-d" />
+            </button>
+
+            <div className={`message feedback-${feedback ?? "none"}`} aria-live="polite">
+              <strong>{message}</strong>
+              <span>ゲート中央はPERFECT</span>
+            </div>
           </div>
         )}
 
         {phase === "gameover" && (
-          <div className="gameover-screen">
-            <p className="over-label">MISSION COMPLETE</p>
-            <h2>TIME<br /><span>UP!</span></h2>
+          <div className="result-screen">
+            <p className="result-label">SIGNAL RESULT</p>
+            <div className="rank-disc">
+              <span>RANK</span>
+              <strong>{rank}</strong>
+            </div>
+            <p className="end-reason">{message}</p>
             <div className="final-score">
               <span>FINAL SCORE</span>
               <strong>{formatScore(score)}</strong>
-              {score >= bestScore && score > 0 && <em>NEW BEST!</em>}
+              {isNewBest && <em>NEW BEST!</em>}
             </div>
             <div className="result-stats">
-              <div><span>解除コード</span><strong>{solved}</strong></div>
-              <div><span>最大コンボ</span><strong>×{Math.min(Math.max(maxCombo, 1), 5)}</strong></div>
-              <div><span>ベスト</span><strong>{formatScore(Math.max(bestScore, score))}</strong></div>
+              <div><span>LOCK</span><b>{hits}</b></div>
+              <div><span>PERFECT</span><b>{perfects}</b></div>
+              <div><span>MAX COMBO</span><b>{maxCombo}</b></div>
             </div>
-            <button className="start-button replay-button" type="button" onClick={startGame}>
+            <button className="primary-button replay" type="button" onClick={startGame}>
               <span>RETRY</span>
-              <small>もう一度挑戦</small>
+              <small>もう一度ロックする</small>
             </button>
           </div>
         )}
       </section>
 
-      <p className="footer-note">THINK FAST. GUESS SMART. CRACK THE CODE.</p>
+      <p className="tap-note">TAP / SPACE — TIMING IS EVERYTHING</p>
     </main>
   );
 }
