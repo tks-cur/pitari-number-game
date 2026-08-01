@@ -318,6 +318,9 @@ export default function Home() {
               <span>PLAY NOW</span>
               <small>音が出ます</small>
             </button>
+            <p className="install-tip">
+              iPhoneは <b>共有</b> → <b>ホーム画面に追加</b> で全画面プレイ
+            </p>
           </div>
         )}
 

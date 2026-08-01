@@ -45,7 +45,11 @@ button {
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  padding: 18px 14px 30px;
+  padding:
+    max(18px, env(safe-area-inset-top))
+    max(14px, env(safe-area-inset-right))
+    max(30px, env(safe-area-inset-bottom))
+    max(14px, env(safe-area-inset-left));
   background:
     radial-gradient(circle at 12% 10%, rgba(167, 123, 255, 0.2), transparent 27%),
     radial-gradient(circle at 92% 88%, rgba(255, 63, 155, 0.17), transparent 30%),
@@ -376,6 +380,20 @@ button {
 .primary-button small {
   font-size: 0.62rem;
   font-weight: 750;
+}
+
+.install-tip {
+  margin: 16px 0 0;
+  color: var(--muted);
+  font-size: 0.62rem;
+  font-weight: 650;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.install-tip b {
+  color: var(--paper);
+  font-weight: 850;
 }
 
 .play-screen {
@@ -827,7 +845,13 @@ button {
 }
 
 @media (max-width: 390px) {
-  .game-shell { padding: 8px 8px 23px; }
+  .game-shell {
+    padding:
+      max(8px, env(safe-area-inset-top))
+      max(8px, env(safe-area-inset-right))
+      max(23px, env(safe-area-inset-bottom))
+      max(8px, env(safe-area-inset-left));
+  }
   .game-card { min-height: calc(100svh - 31px); border-radius: 24px; }
   .topbar { padding: 17px 17px 14px; }
   .intro-screen { padding: 18px 17px 20px; }
@@ -839,6 +863,7 @@ button {
   .rules { margin-top: 13px; }
   .rules div { min-height: 52px; }
   .primary-button { min-height: 60px; margin-top: 14px; }
+  .install-tip { margin-top: 13px; }
   .play-screen { padding: 14px 14px 18px; }
   .game-status { height: 45px; }
   .lock-arena { width: min(100%, 292px); }
@@ -860,6 +885,7 @@ button {
   .demo-hand::before { height: 55px; }
   .description { line-height: 1.55; }
   .rules div { min-height: 47px; }
+  .install-tip { margin-top: 11px; font-size: 0.57rem; }
   .play-screen { padding-top: 12px; }
   .lock-arena { width: 260px; }
   .game-status { height: 38px; }
